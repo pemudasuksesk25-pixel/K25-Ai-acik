@@ -1,5 +1,5 @@
 
-import 'dart:async';
+        import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -324,7 +324,8 @@ Situasi saat ini: $situation
 
       if (response.statusCode == 200) {
         final dynamic data = jsonDecode(response.body);
-        final dynamic reply = data['candidates']?[0]?['content']?['parts']?[0]?['text'];
+        final dynamic reply =
+            data['candidates']?[0]?['content']?['parts']?[0]?['text'];
         if (reply != null) {
           return reply.toString().replaceAll('*', '').trim();
         }
@@ -378,8 +379,8 @@ Situasi saat ini: $situation
               Navigator.pop(ctx);
               _showSnack('Pengaturan disimpan!');
             },
-            child: const Text('Simpan',
-                style: TextStyle(color: Color(0xFFF97316))),
+            child:
+                const Text('Simpan', style: TextStyle(color: Color(0xFFF97316))),
           ),
         ],
       ),
@@ -480,8 +481,8 @@ Situasi saat ini: $situation
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Text('Pancing obrolan otomatis saat sepi',
-                              style: TextStyle(
-                                  fontSize: 12, color: Colors.white70)),
+                              style:
+                                  TextStyle(fontSize: 12, color: Colors.white70)),
                           SizedBox(
                             height: 30,
                             child: Switch(
@@ -880,3 +881,4 @@ class _AcikCharacterPainter extends CustomPainter {
         oldDelegate.earWiggle != earWiggle;
   }
 }
+              
