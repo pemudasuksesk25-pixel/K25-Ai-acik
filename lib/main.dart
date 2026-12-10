@@ -1,322 +1,813 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
-void main() => runApp(const K25App());
+void main() {
+  runApp(const K25AiAcikApp());
+}
 
-class K25App extends StatelessWidget {
-  const K25App({super.key});
+class K25AiAcikApp extends StatelessWidget {
+  const K25AiAcikApp({super.key});
+
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'K25 AI - Acik',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      brightness: Brightness.dark,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFFFFA23A),
-        brightness: Brightness.dark,
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'K25 AI - Acik Live Host',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark().copyWith(
+        scaffoldBackgroundColor: const Color(0xFF0F172A),
+        primaryColor: const Color(0xFFF97316),
       ),
-      scaffoldBackgroundColor: const Color(0xFF101827),
-      useMaterial3: true,
-    ),
-    home: const HomePage(),
-  );
+      home: const LiveHostScreen(),
+    );
+  }
 }
 
-class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+class LiveHostScreen extends StatefulWidget {
+  const LiveHostScreen({super.key});
+
   @override
-  State<HomePage> createState() => _HomePageState();
+  State<LiveHostScreen> createState() => _LiveHostScreenState();
 }
 
-class _HomePageState extends State<HomePage>
-    with SingleTickerProviderStateMixin {
-  final tts = FlutterTts();
-  final name = TextEditingController();
-  final comment = TextEditingController();
-  final List<Map<String, String>> history = [];
-  late final AnimationController mouth;
+class _LiveHostScreenState extends State<LiveHostScreen> {
+  final TextEditingController _usernameController = TextEditingController();
+  final TextEditingController _apiKeyController = TextEditingController();
+  final FlutterTts _flutterTts = FlutterTts();
 
-  String kind = 'Soalan';
-  String style = 'Mesra';
-  String response = 'Hai! Acik sedia menemani LIVE kamu!';
-  bool autoSpeak = true;
-  bool speaking = false;
-  double rate = 0.48;
-  double pitch = 1.0;
+  WebViewController? _webController;
+  bool _isConnected = false;
+  bool _isSpeaking = false;
+  bool _isExcited = false;
+  bool _autoIdleChat = true;
+  String _currentSpeech = 'Tempel username TikTok di atas untuk mulai jadi Host!';
+  final List> _eventLogs = [];
+  final Set<String> _processedIds = {};
+
+  Timer? _scraperTimer;
+  Timer? _idleTimer;
+  DateTime _lastInteraction = DateTime.now();
 
   @override
   void initState() {
     super.initState();
-    mouth = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 180),
-    );
-    setupTts();
-    loadHistory();
+    _initTts();
+    _loadSettings();
   }
 
-  Future<void> setupTts() async {
-    await tts.setLanguage('ms-MY');
-    await tts.setSpeechRate(rate);
-    await tts.setPitch(pitch);
-    tts.setStartHandler(() {
-      if (!mounted) return;
-      setState(() => speaking = true);
-      mouth.repeat(reverse: true);
+  Future<void> _initTts() async {
+    await _flutterTts.setLanguage('id-ID');
+    await _flutterTts.setPitch(1.15);
+    await _flutterTts.setSpeechRate(0.52);
+
+    _flutterTts.setStartHandler(() {
+      if (mounted) setState(() => _isSpeaking = true);
     });
-    tts.setCompletionHandler(() {
-      if (!mounted) return;
-      setState(() => speaking = false);
-      mouth.stop();
-      mouth.value = 0;
-    });
-    tts.setErrorHandler((_) {
-      if (!mounted) return;
-      setState(() => speaking = false);
-      mouth.stop();
+    _flutterTts.setCompletionHandler(() {
+      if (mounted) {
+        setState(() {
+          _isSpeaking = false;
+          _isExcited = false;
+        });
+      }
     });
   }
 
-  Future<void> loadHistory() async {
+  Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('history');
-    if (raw == null) return;
-    final list = (jsonDecode(raw) as List).cast<Map>();
-    if (!mounted) return;
     setState(() {
-      history.addAll(list.map((e) => e.map(
-        (k, v) => MapEntry(k.toString(), v.toString()),
-      )));
+      _usernameController.text = prefs.getString('tiktok_username') ?? '';
+      _apiKeyController.text = prefs.getString('gemini_api_key') ?? '';
     });
   }
 
-  Future<void> saveHistory() async {
+  Future<void> _saveSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('history', jsonEncode(history));
+    await prefs.setString('tiktok_username', _usernameController.text.trim());
+    await prefs.setString('gemini_api_key', _apiKeyController.text.trim());
   }
 
-  String answerFor(String who, String text) {
-    final n = who.isEmpty ? 'kawan' : who;
-    if (kind == 'Pengguna baharu') {
-      return 'Hai $n! Selamat datang ke LIVE kita. Terima kasih kerana singgah!';
-    }
-    if (kind == 'Gift') {
-      return 'Wah, terima kasih banyak $n atas gift yang diberikan. Acik hargainya!';
-    }
-    final q = text.toLowerCase();
-    String a;
-    if (q.contains('nama')) {
-      a = 'Nama saya Acik, pembantu AI K25 yang comel!';
-    } else if (q.contains('umur')) {
-      a = 'Acik ialah maskot AI, jadi Acik tidak mempunyai umur seperti manusia!';
-    } else if (q.contains('apa khabar')) {
-      a = 'Alhamdulillah, Acik sihat dan ceria! Apa khabar $n?';
-    } else if (q.contains('siapa')) {
-      a = 'Acik ialah tupai AI yang suka berborak dengan semua orang!';
-    } else if (q.contains('hai') || q.contains('hello') ||
-        q.contains('assalamualaikum')) {
-      a = 'Hai $n! Selamat datang. Terima kasih kerana menyapa Acik!';
+  void _toggleConnection() {
+    if (_isConnected) {
+      _disconnectLive();
     } else {
-      a = 'Terima kasih atas komen itu, $n! Soalan yang menarik. '
-          'Acik perlukan sambungan AI untuk menjawab soalan umum dengan tepat.';
+      _connectLive();
     }
-    if (style == 'Lucu') return '$a Hehe! Ekor Acik bergoyang!';
-    if (style == 'Bertenaga') return '$a Yeay! Teruskan bersama Acik!';
-    return a;
   }
 
-  Future<void> submit() async {
-    final who = name.text.trim();
-    final msg = comment.text.trim();
-    if (kind == 'Soalan' && msg.isEmpty) return;
-    final answer = answerFor(who, msg);
-    final record = <String, String>{
-      'name': who.isEmpty ? 'Pengguna' : who,
-      'comment': msg.isEmpty ? kind : msg,
-      'response': answer,
-      'time': TimeOfDay.now().format(context),
-    };
+  void _connectLive() {
+    String rawUser = _usernameController.text.trim().replaceAll('@', '');
+    if (rawUser.isEmpty) {
+      _showSnack('Masukkan atau tempel username TikTok dulu!');
+      return;
+    }
+    _saveSettings();
+
+    final controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setUserAgent(
+          'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
+      ..loadRequest(Uri.parse('https://www.tiktok.com/@$rawUser/live'));
+
     setState(() {
-      response = answer;
-      history.insert(0, record);
+      _webController = controller;
+      _isConnected = true;
+      _isExcited = true;
+      _processedIds.clear();
+      _eventLogs.insert(0, {
+        'type': 'SISTEM',
+        'user': 'Acik',
+        'text': 'Menyambung ke live @$rawUser...'
+      });
     });
-    await saveHistory();
-    name.clear();
-    comment.clear();
-    if (autoSpeak) await speak(answer);
+
+    _speakText('Halo semuanya! Acik sudah masuk ke live $rawUser nih. Ayo ramaikan obrolannya!');
+
+    _scraperTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
+      _scrapeTikTokEvents();
+    });
+
+    _idleTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_autoIdleChat || !_isConnected || _isSpeaking) return;
+      if (DateTime.now().difference(_lastInteraction).inSeconds >= 22) {
+        _lastInteraction = DateTime.now();
+        _triggerAcikResponse(
+          eventType: 'IDLE',
+          username: 'Penonton',
+          content: 'Suasana live lagi sepi nih, pancing penonton biar mau komen.',
+        );
+      }
+    });
   }
 
-  Future<void> speak(String text) async {
-    await tts.stop();
-    await tts.setSpeechRate(rate);
-    await tts.setPitch(pitch);
-    await tts.speak(text);
+  void _disconnectLive() {
+    _scraperTimer?.cancel();
+    _idleTimer?.cancel();
+    _flutterTts.stop();
+    setState(() {
+      _isConnected = false;
+      _isSpeaking = false;
+      _isExcited = false;
+      _webController = null;
+      _eventLogs.insert(0, {
+        'type': 'SISTEM',
+        'user': 'Acik',
+        'text': 'Koneksi live diputuskan.'
+      });
+    });
   }
 
-  void settings() {
-    showModalBottomSheet(
+  Future<void> _scrapeTikTokEvents() async {
+    if (_webController == null || !_isConnected) return;
+
+    const jsCode = '''
+      (function() {
+        let events = [];
+        document.querySelectorAll('[data-e2e="chat-message"]').forEach((el) => {
+          let user = el.querySelector('[data-e2e="message-owner-name"]')?.innerText || 'Penonton';
+          let text = el.innerText.replace(user, '').trim();
+          if (text) events.push({id: 'chat_' + user + '_' + text, type: 'CHAT', user: user, text: text});
+        });
+        document.querySelectorAll('[data-e2e="enter-message"]').forEach((el) => {
+          let user = el.innerText.replace('bergabung', '').replace('joined', '').trim();
+          if (user) events.push({id: 'join_' + user, type: 'JOIN', user: user, text: 'baru masuk live'});
+        });
+        document.querySelectorAll('[data-e2e="gift-message"]').forEach((el) => {
+          let raw = el.innerText.trim();
+          if (raw) events.push({id: 'gift_' + raw + '_' + Date.now().toString().slice(0, -4), type: 'GIFT', user: 'Sultan', text: raw});
+        });
+        return JSON.stringify(events.slice(-5));
+      })();
+    ''';
+
+    try {
+      final result = await _webController!.runJavaScriptReturningResult(jsCode);
+      String cleaned = result.toString();
+      if (cleaned.startsWith('"') && cleaned.endsWith('"')) {
+        cleaned = jsonDecode(cleaned);
+      }
+      final List<dynamic> items = jsonDecode(cleaned);
+
+      for (var item in items) {
+        final String id = item['id'] ?? '';
+        if (id.isNotEmpty && !_processedIds.contains(id)) {
+          _processedIds.add(id);
+          _lastInteraction = DateTime.now();
+
+          final String type = item['type'] ?? 'CHAT';
+          final String user = item['user'] ?? 'Penonton';
+          final String text = item['text'] ?? '';
+
+          setState(() {
+            _eventLogs.insert(0, {'type': type, 'user': user, 'text': text});
+            if (_eventLogs.length > 50) _eventLogs.removeLast();
+            if (type == 'GIFT') _isExcited = true;
+          });
+
+          if (!_isSpeaking) {
+            _triggerAcikResponse(eventType: type, username: user, content: text);
+          }
+          break;
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _triggerAcikResponse({
+    required String eventType,
+    required String username,
+    required String content,
+  }) async {
+    final apiKey = _apiKeyController.text.trim();
+    String replyText = '';
+
+    if (eventType == 'GIFT') {
+      setState(() => _isExcited = true);
+    }
+
+    if (apiKey.isEmpty) {
+      if (eventType == 'GIFT') {
+        replyText = 'Waduh makasih banyak gift-nya kak $username! Semoga rezekinya lancar jaya dan nggak pernah kehabisan kuota!';
+      } else if (eventType == 'JOIN') {
+        replyText = 'Halo kak $username, selamat datang! Jangan cuma ngintip doang dong, ayo komen di bawah!';
+      } else if (eventType == 'IDLE') {
+        replyText = 'Sepi amat nih kayak dompet tanggal tua. Coba absen dulu yang nonton dari kota mana aja!';
+      } else {
+        replyText = 'Kata kak $username: $content. Wah mantap banget tuh, setuju banget Acik!';
+      }
+    } else {
+      replyText = await _askGeminiHost(apiKey, eventType, username, content);
+    }
+
+    if (replyText.isNotEmpty) {
+      await _speakText(replyText);
+    }
+  }
+
+  Future<String> _askGeminiHost(
+      String apiKey, String eventType, String username, String content) async {
+    final url = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey');
+
+    String situation = '';
+    if (eventType == 'GIFT') {
+      situation = 'Penonton bernama "$username" baru saja mengirim GIFT ($content). Berterima kasihlah dengan sangat heboh, lucu, dan lebay!';
+    } else if (eventType == 'JOIN') {
+      situation = 'Penonton baru bernama "$username" baru bergabung ke live. Sambut dia dengan pantun kilat atau candaan ramah supaya betah.';
+    } else if (eventType == 'IDLE') {
+      situation = 'Kolom komentar sedang sepi. Lontarkan pertanyaan lucu, tebak-tebakan receh, atau topik obrolan seru untuk memancing penonton berkomentar.';
+    } else {
+      situation = 'Penonton bernama "$username" berkomentar: "$content". Bacakan namanya dan balas komentarnya dengan gaya host yang lucu, santai, dan agak konyol.';
+    }
+
+    final prompt = '''
+Kamu adalah ACIK, seorang host AI live streaming TikTok yang ramah, cerewet, lucu, dan agak konyol.
+Tugasmu merespons kejadian di live streaming secara singkat (maksimal 2 kalimat pendek) agar enak didengar saat dibacakan suara.
+Jangan pakai emoji atau simbol aneh karena teks ini akan langsung dibacakan oleh mesin suara.
+Situasi saat ini: $situation
+''';
+
+    try {
+      final response = await http.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': prompt}
+              ]
+            }
+          ]
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return data['candidates'][0]['content']['parts'][0]['text']
+            .toString()
+            .replaceAll('*', '')
+            .trim();
+      }
+    } catch (_) {}
+    return 'Halo kak $username, makasih sudah mampir di live!';
+  }
+
+  Future<void> _speakText(String text) async {
+    setState(() => _currentSpeech = text);
+    await _flutterTts.stop();
+    await _flutterTts.speak(text);
+  }
+
+  void _showSnack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  void _openApiDialog() {
+    showDialog(
       context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, update) =>
-        Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text('TETAPAN SUARA ACIK',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-            Text('Kelajuan: ${rate.toStringAsFixed(2)}'),
-            Slider(value: rate, min: .2, max: .8,
-              onChanged: (v) => update(() => setState(() => rate = v))),
-            Text('Nada: ${pitch.toStringAsFixed(2)}'),
-            Slider(value: pitch, min: .5, max: 1.5,
-              onChanged: (v) => update(() => setState(() => pitch = v))),
-            FilledButton.icon(
-              onPressed: () { Navigator.pop(ctx); speak('Hai! Ini suara Acik!'); },
-              icon: const Icon(Icons.play_arrow), label: const Text('Uji suara')),
-            const SizedBox(height: 18),
-          ]),
-        )),
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text('Pengaturan Otak AI Acik'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Masukkan Gemini API Key agar Acik bisa merespons komen dengan lucu dan dinamis secara otomatis.',
+              style: TextStyle(fontSize: 13, color: Colors.white70),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _apiKeyController,
+              decoration: const InputDecoration(
+                labelText: 'Gemini API Key',
+                border: OutlineInputBorder(),
+                hintText: 'AIzaSy...',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              _saveSettings();
+              Navigator.pop(ctx);
+              _showSnack('Pengaturan disimpan!');
+            },
+            child: const Text('Simpan', style: TextStyle(color: Color(0xFFF97316))),
+          ),
+        ],
+      ),
     );
   }
 
   @override
   void dispose() {
-    tts.stop();
-    mouth.dispose();
-    name.dispose();
-    comment.dispose();
+    _scraperTimer?.cancel();
+    _idleTimer?.cancel();
+    _flutterTts.stop();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('K25 AI – Acik', style: TextStyle(fontWeight: FontWeight.bold)),
-      centerTitle: true,
-      actions: [IconButton(onPressed: settings, icon: const Icon(Icons.settings))],
-    ),
-    body: ListView(padding: const EdgeInsets.all(16), children: [
-      Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          gradient: const LinearGradient(colors: [Color(0xFF33445F), Color(0xFF17243A)]),
-        ),
-        child: Column(children: [
-          const Text('MASKOT K25 AI', style: TextStyle(
-            color: Colors.orangeAccent, letterSpacing: 2, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 12),
-          AnimatedBuilder(animation: mouth, builder: (_, __) =>
-            CustomPaint(size: const Size(190, 190), painter: SquirrelPainter(mouth.value))),
-          const Text('ACIK', style: TextStyle(fontSize: 28,
-            fontWeight: FontWeight.bold, color: Colors.orangeAccent)),
-          Text(speaking ? 'Acik sedang bercakap...' : 'Acik sedia mendengar!'),
-        ]),
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text('K25 AI – Acik Auto Host', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.settings),
+            tooltip: 'Atur API Key AI',
+            onPressed: _openApiDialog,
+          ),
+        ],
       ),
-      const SizedBox(height: 16),
-      panel('RESPONS ACIK', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(response, style: const TextStyle(fontSize: 16)),
-        const SizedBox(height: 10),
-        FilledButton.icon(onPressed: () => speak(response),
-          icon: const Icon(Icons.volume_up), label: const Text('Dengar suara Acik')),
-        TextButton.icon(onPressed: () async {
-          await tts.stop();
-          setState(() => speaking = false);
-          mouth.stop(); mouth.value = 0;
-        }, icon: const Icon(Icons.stop), label: const Text('Hentikan suara')),
-      ])),
-      const SizedBox(height: 16),
-      panel('KOMEN LIVE', Column(children: [
-        TextField(controller: name, decoration: const InputDecoration(
-          labelText: 'Nama penonton', prefixIcon: Icon(Icons.person),
-          border: OutlineInputBorder())),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          value: kind, decoration: const InputDecoration(labelText: 'Jenis interaksi'),
-          items: ['Soalan', 'Pengguna baharu', 'Gift']
-            .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-          onChanged: (v) => setState(() => kind = v!)),
-        const SizedBox(height: 12),
-        TextField(controller: comment, maxLines: 3, decoration: const InputDecoration(
-          labelText: 'Komen penonton', hintText: 'Contoh: Hai Acik, siapa nama kamu?',
-          border: OutlineInputBorder())),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          value: style, decoration: const InputDecoration(labelText: 'Gaya percakapan'),
-          items: ['Mesra', 'Lucu', 'Bertenaga']
-            .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-          onChanged: (v) => setState(() => style = v!)),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Baca respons secara automatik'),
-          value: autoSpeak, onChanged: (v) => setState(() => autoSpeak = v)),
-        SizedBox(width: double.infinity, child: FilledButton.icon(
-          onPressed: submit, icon: const Icon(Icons.send),
-          label: const Text('HANTAR KEPADA ACIK'))),
-      ])),
-      const SizedBox(height: 16),
-      panel('SEJARAH LIVE', Column(children: [
-        Align(alignment: Alignment.centerRight, child: Text('${history.length} rekod')),
-        if (history.isEmpty) const Text('Belum ada komen.'),
-        ...history.take(30).map((r) => Card(child: ListTile(
-          title: Text(r['name'] ?? ''),
-          subtitle: Text('${r['comment']}\nAcik: ${r['response']}'),
-          isThreeLine: true, trailing: Text(r['time'] ?? '',
-            style: const TextStyle(fontSize: 10))))),
-        if (history.isNotEmpty) TextButton.icon(
-          onPressed: () async {
-            setState(history.clear);
-            await saveHistory();
-          }, icon: const Icon(Icons.delete_outline), label: const Text('Padam sejarah')),
-      ])),
-      const SizedBox(height: 24),
-      const Text('Nota: komen dimasukkan secara manual. Integrasi TikTok LIVE '
-        'hanya boleh ditambah melalui kaedah yang dibenarkan TikTok.',
-        style: TextStyle(color: Colors.white60, fontSize: 12)),
-    ]),
-  );
+      body: Stack(
+        children: [
+          if (_webController != null)
+            SizedBox(
+              width: 1,
+              height: 1,
+              child: WebViewWidget(controller: _webController!),
+            ),
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              children: [
+                // 1. Kotak Tempel Username TikTok
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1E293B),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: _isConnected ? Colors.greenAccent : Colors.white12,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _usernameController,
+                              enabled: !_isConnected,
+                              decoration: InputDecoration(
+                                hintText: 'Tempel @username TikTok...',
+                                filled: true,
+                                fillColor: const Color(0xFF0F172A),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: BorderSide.none,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          ElevatedButton(
+                            onPressed: _toggleConnection,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _isConnected ? Colors.redAccent : const Color(0xFFF97316),
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            child: Text(
+                              _isConnected ? 'PUTUSKAN' : 'SAMBUNG',
+                              style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Pancing obrolan otomatis saat sepi', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                          SizedBox(
+                            height: 30,
+                            child: Switch(
+                              value: _autoIdleChat,
+                              activeColor: const Color(0xFFF97316),
+                              onChanged: (val) => setState(() => _autoIdleChat = val),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
 
-  Widget panel(String title, Widget child) => Container(
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(color: const Color(0xFF202E45),
-      borderRadius: BorderRadius.circular(18)),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(title, style: const TextStyle(color: Colors.orangeAccent,
-        fontWeight: FontWeight.bold)),
-      const SizedBox(height: 14), child,
-    ]),
-  );
+                const SizedBox(height: 12),
+
+                // 2. Panggung Karakter Acik Bergerak Lucu
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF1E293B), Color(0xFF283548)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: _isExcited
+                          ? Colors.amberAccent
+                          : (_isSpeaking ? const Color(0xFFF97316) : Colors.white12),
+                      width: _isSpeaking || _isExcited ? 2 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      GestureDetector(
+                        onTap: () {
+                          setState(() => _isExcited = true);
+                          _triggerAcikResponse(
+                            eventType: 'IDLE',
+                            username: 'Penonton',
+                            content: 'Acik baru saja dicolek penonton, beri reaksi konyol!',
+                          );
+                        },
+                        child: AnimatedAcikMascot(
+                          isSpeaking: _isSpeaking,
+                          isExcited: _isExcited,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _isExcited
+                            ? '🎉 ACIK LAGI HEBOH! 🎉'
+                            : (_isSpeaking ? '🗣️ Acik Sedang Ngomong...' : '✨ Ketuk Acik untuk Colek ✨'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: _isExcited ? Colors.amberAccent : const Color(0xFFF97316),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A).withOpacity(0.7),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '"$_currentSpeech"',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 13, fontStyle: FontStyle.italic, color: Colors.white),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 12),
+
+                // 3. Log Aktivitas Live Real-Time
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'AKTIVITAS LIVE (KOMEN, JOIN & GIFT)',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white70),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Expanded(
+                  child: _eventLogs.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'Belum ada aktivitas live.\nMulai live di TikTok lalu tekan SAMBUNG.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.white38, fontSize: 13),
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: _eventLogs.length,
+                          itemBuilder: (ctx, i) {
+                            final log = _eventLogs[i];
+                            Color badgeColor = Colors.blueAccent;
+                            if (log['type'] == 'GIFT') badgeColor = Colors.amber;
+                            if (log['type'] == 'JOIN') badgeColor = Colors.greenAccent;
+                            if (log['type'] == 'SISTEM') badgeColor = Colors.grey;
+
+                            return Card(
+                              color: const Color(0xFF1E293B),
+                              margin: const EdgeInsets.only(bottom: 6),
+                              child: ListTile(
+                                dense: true,
+                                leading: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: badgeColor.withOpacity(0.2),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    log['type']!,
+                                    style: TextStyle(color: badgeColor, fontWeight: FontWeight.bold, fontSize: 10),
+                                  ),
+                                ),
+                                title: Text(log['user']!, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                subtitle: Text(log['text']!, style: const TextStyle(fontSize: 12)),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class SquirrelPainter extends CustomPainter {
-  final double mouth;
-  SquirrelPainter(this.mouth);
+// ==========================================
+// WIDGET KARAKTER MASKOT ACIK BERGERAK LUCU
+// ==========================================
+class AnimatedAcikMascot extends StatefulWidget {
+  final bool isSpeaking;
+  final bool isExcited;
+
+  const AnimatedAcikMascot({
+    super.key,
+    required this.isSpeaking,
+    required this.isExcited,
+  });
+
+  @override
+  State<AnimatedAcikMascot> createState() => _AnimatedAcikMascotState();
+}
+
+class _AnimatedAcikMascotState extends State<AnimatedAcikMascot>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  bool _isBlinking = false;
+  Timer? _blinkTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    )..repeat();
+
+    // Berkedip otomatis setiap 3.5 detik
+    _blinkTimer = Timer.periodic(const Duration(milliseconds: 3500), (_) {
+      if (!mounted) return;
+      setState(() => _isBlinking = true);
+      Future.delayed(const Duration(milliseconds: 160), () {
+        if (mounted) setState(() => _isBlinking = false);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _blinkTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final double t = _controller.value * 2 * math.pi;
+
+        // Gerakan memantul lucu (lebih cepat saat bicara atau dapat gift)
+        final double bounceSpeed = widget.isExcited ? 3.0 : (widget.isSpeaking ? 2.0 : 1.0);
+        final double bounceHeight = widget.isExcited ? 10.0 : (widget.isSpeaking ? 6.0 : 4.0);
+        final double offsetY = math.sin(t * bounceSpeed) * bounceHeight;
+
+        // Gerakan geleng kepala gemas
+        final double tiltAngle = widget.isExcited
+            ? math.sin(t * 4.0) * 0.18
+            : (widget.isSpeaking ? math.sin(t * 2.0) * 0.08 : math.sin(t) * 0.04);
+
+        // Gerakan mulut membuka-tutup cepat saat berbicara
+        final double mouthOpen = widget.isSpeaking
+            ? (0.3 + 0.7 * ((math.sin(t * 6.0) + 1) / 2))
+            : (widget.isExcited ? 0.9 : 0.1);
+
+        // Gerakan telinga bergoyang
+        final double earWiggle = math.sin(t * bounceSpeed) * 0.15;
+
+        return Transform.translate(
+          offset: Offset(0, offsetY),
+          child: Transform.rotate(
+            angle: tiltAngle,
+            child: SizedBox(
+              width: 115,
+              height: 115,
+              child: CustomPaint(
+                painter: _AcikCharacterPainter(
+                  mouthOpen: mouthOpen,
+                  isBlinking: _isBlinking,
+                  isExcited: widget.isExcited,
+                  earWiggle: earWiggle,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AcikCharacterPainter extends CustomPainter {
+  final double mouthOpen;
+  final bool isBlinking;
+  final bool isExcited;
+  final double earWiggle;
+
+  _AcikCharacterPainter({
+    required this.mouthOpen,
+    required this.isBlinking,
+    required this.isExcited,
+    required this.earWiggle,
+  });
+
   @override
   void paint(Canvas canvas, Size size) {
-    final c = Offset(size.width / 2, size.height / 2);
-    final fur = Paint()..color = const Color(0xFFAA6634);
-    final cream = Paint()..color = const Color(0xFFFFD5A5);
-    final dark = Paint()..color = const Color(0xFF59321D);
-    final white = Paint()..color = Colors.white;
-    final black = Paint()..color = Colors.black;
-    final pink = Paint()..color = const Color(0xFFFF8F9B);
-    canvas.drawCircle(Offset(c.dx + 65, c.dy + 35), 46, fur);
-    canvas.drawCircle(Offset(c.dx + 76, c.dy + 20), 27, cream);
-    canvas.drawCircle(Offset(c.dx - 37, c.dy - 47), 24, fur);
-    canvas.drawCircle(Offset(c.dx + 37, c.dy - 47), 24, fur);
-    canvas.drawOval(Rect.fromCenter(center: c, width: 125, height: 135), fur);
-    canvas.drawOval(Rect.fromCenter(center: Offset(c.dx, c.dy + 20),
-      width: 90, height: 75), cream);
-    for (final x in [-23.0, 23.0]) {
-      canvas.drawCircle(Offset(c.dx + x, c.dy - 5), 10, white);
-      canvas.drawCircle(Offset(c.dx + x, c.dy - 5), 5, black);
+    final center = Offset(size.width / 2, size.height / 2 + 5);
+
+    final furPaint = Paint()..color = const Color(0xFFD97736); // Cokelat oranye hangat
+    final innerEarPaint = Paint()..color = const Color(0xFFFDBA74);
+    final muzzlePaint = Paint()..color = const Color(0xFFFEF3C7); // Krem lembut
+    final darkPaint = Paint()..color = const Color(0xFF1E1B18);
+    final blushPaint = Paint()..color = const Color(0xFFFB7185).withOpacity(0.65);
+
+    // 1. Telinga Kiri & Kanan (Bergoyang)
+    canvas.save();
+    canvas.translate(center.dx - 32, center.dy - 28);
+    canvas.rotate(-0.3 + earWiggle);
+    canvas.drawCircle(Offset.zero, 16, furPaint);
+    canvas.drawCircle(Offset.zero, 9, innerEarPaint);
+    canvas.restore();
+
+    canvas.save();
+    canvas.translate(center.dx + 32, center.dy - 28);
+    canvas.rotate(0.3 - earWiggle);
+    canvas.drawCircle(Offset.zero, 16, furPaint);
+    canvas.drawCircle(Offset.zero, 9, innerEarPaint);
+    canvas.restore();
+
+    // 2. Tangan Kecil Melambai di Samping
+    final leftHandY = center.dy + 15 + (earWiggle * 35);
+    final rightHandY = center.dy + 15 - (earWiggle * 35);
+    canvas.drawCircle(Offset(center.dx - 44, leftHandY), 10, furPaint);
+    canvas.drawCircle(Offset(center.dx + 44, rightHandY), 10, furPaint);
+
+    // 3. Kepala Bulat Gemoy
+    canvas.drawOval(
+      Rect.fromCenter(center: center, width: 84, height: 76),
+      furPaint,
+    );
+
+    // 4. Jambul Lucu di Atas Kepala
+    final tuftPath = Path()
+      ..moveTo(center.dx - 8, center.dy - 36)
+      ..quadraticBezierTo(center.dx, center.dy - 54, center.dx + 6, center.dy - 36)
+      ..close();
+    canvas.drawPath(tuftPath, furPaint);
+
+    // 5. Moncong Krem
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(center.dx, center.dy + 10), width: 46, height: 34),
+      muzzlePaint,
+    );
+
+    // 6. Pipi Merona
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(center.dx - 26, center.dy + 6), width: 14, height: 9),
+      blushPaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(center.dx + 26, center.dy + 6), width: 14, height: 9),
+      blushPaint,
+    );
+
+    // 7. Mata (Berkedip / Berbinar saat dapat Gift)
+    if (isExcited) {
+      // Mata melengkung bahagia (^ ^)
+      final happyEyePaint = Paint()
+        ..color = const Color(0xFF1E1B18)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.5
+        ..strokeCap = StrokeCap.round;
+
+      final leftArc = Path()
+        ..moveTo(center.dx - 24, center.dy - 6)
+        ..quadraticBezierTo(center.dx - 17, center.dy - 15, center.dx - 10, center.dy - 6);
+      final rightArc = Path()
+        ..moveTo(center.dx + 10, center.dy - 6)
+        ..quadraticBezierTo(center.dx + 17, center.dy - 15, center.dx + 24, center.dy - 6);
+
+      canvas.drawPath(leftArc, happyEyePaint);
+      canvas.drawPath(rightArc, happyEyePaint);
+    } else if (isBlinking) {
+      final blinkPaint = Paint()
+        ..color = const Color(0xFF1E1B18)
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(Offset(center.dx - 23, center.dy - 8), Offset(center.dx - 11, center.dy - 8), blinkPaint);
+      canvas.drawLine(Offset(center.dx + 11, center.dy - 8), Offset(center.dx + 23, center.dy - 8), blinkPaint);
+    } else {
+      // Mata bulat berkilau
+      canvas.drawCircle(Offset(center.dx - 17, center.dy - 8), 6.5, darkPaint);
+      canvas.drawCircle(Offset(center.dx + 17, center.dy - 8), 6.5, darkPaint);
+      final shinePaint = Paint()..color = Colors.white;
+      canvas.drawCircle(Offset(center.dx - 19, center.dy - 10), 2.2, shinePaint);
+      canvas.drawCircle(Offset(center.dx + 15, center.dy - 10), 2.2, shinePaint);
     }
-    canvas.drawCircle(Offset(c.dx, c.dy + 18), 6, pink);
-    canvas.drawOval(Rect.fromCenter(center: Offset(c.dx, c.dy + 34),
-      width: 17, height: 5 + mouth * 20), dark);
-    canvas.drawCircle(Offset(c.dx - 43, c.dy + 23), 8, pink);
-    canvas.drawCircle(Offset(c.dx + 43, c.dy + 23), 8, pink);
+
+    // 8. Hidung Kecil
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(center.dx, center.dy + 2), width: 11, height: 7),
+      darkPaint,
+    );
+
+    // 9. Mulut Bergerak Saat Bicara
+    final mouthPaint = Paint()..color = const Color(0xFF991B1B);
+    final tonguePaint = Paint()..color = const Color(0xFFF43F5E);
+    final mouthHeight = 4.0 + (mouthOpen * 14.0);
+    final mouthRect = Rect.fromCenter(
+      center: Offset(center.dx, center.dy + 15),
+      width: 18,
+      height: mouthHeight,
+    );
+    canvas.drawOval(mouthRect, mouthPaint);
+
+    if (mouthOpen > 0.4) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(center.dx, center.dy + 17),
+          width: 11,
+          height: mouthHeight * 0.5,
+        ),
+        tonguePaint,
+      );
+    }
   }
+
   @override
-  bool shouldRepaint(covariant SquirrelPainter old) => old.mouth != mouth;
+  bool shouldRepaint(covariant _AcikCharacterPainter oldDelegate) {
+    return oldDelegate.mouthOpen != mouthOpen ||
+        oldDelegate.isBlinking != isBlinking ||
+        oldDelegate.isExcited != isExcited ||
+        oldDelegate.earWiggle != earWiggle;
+  }
 }
