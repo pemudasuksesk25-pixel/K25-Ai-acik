@@ -1,5 +1,4 @@
-
-        import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -47,7 +46,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
   bool _isSpeaking = false;
   bool _isExcited = false;
   bool _autoIdleChat = true;
-  String _currentSpeech = 'Tempel username TikTok di atas untuk mulai jadi Host!';
+  String _currentSpeech = 'Paste a TikTok username above to start hosting!';
   final List> _eventLogs = [];
   final Set<String> _processedIds = {};
 
@@ -64,7 +63,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
 
   Future<void> _initTts() async {
     try {
-      await _flutterTts.setLanguage('id-ID');
+      await _flutterTts.setLanguage('en-US');
       await _flutterTts.setPitch(1.15);
       await _flutterTts.setSpeechRate(0.52);
 
@@ -120,7 +119,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
   void _connectLive() {
     final String rawUser = _usernameController.text.trim().replaceAll('@', '');
     if (rawUser.isEmpty) {
-      _showSnack('Masukkan atau tempel username TikTok dulu!');
+      _showSnack('Enter or paste a TikTok username first!');
       return;
     }
     _saveSettings();
@@ -137,14 +136,14 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
       _isExcited = true;
       _processedIds.clear();
       _eventLogs.insert(0, {
-        'type': 'SISTEM',
+        'type': 'SYSTEM',
         'user': 'Acik',
-        'text': 'Menyambung ke live @$rawUser...',
+        'text': 'Connecting to live @$rawUser...',
       });
     });
 
     _speakText(
-        'Halo semuanya! Acik sudah masuk ke live $rawUser nih. Ayo ramaikan obrolannya!');
+        'Hey everyone! Acik just joined $rawUser live. Let us get the chat going!');
 
     _scraperTimer?.cancel();
     _scraperTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
@@ -158,8 +157,8 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
         _lastInteraction = DateTime.now();
         _triggerAcikResponse(
           eventType: 'IDLE',
-          username: 'Penonton',
-          content: 'Suasana live lagi sepi nih, pancing penonton biar mau komen.',
+          username: 'Viewer',
+          content: 'The live chat has been quiet, ask a fun question to get people chatting.',
         );
       }
     });
@@ -175,9 +174,9 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
       _isExcited = false;
       _webController = null;
       _eventLogs.insert(0, {
-        'type': 'SISTEM',
+        'type': 'SYSTEM',
         'user': 'Acik',
-        'text': 'Koneksi live diputuskan.',
+        'text': 'Live connection disconnected.',
       });
     });
   }
@@ -189,17 +188,17 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
       (function() {
         let events = [];
         document.querySelectorAll('[data-e2e="chat-message"]').forEach((el) => {
-          let user = el.querySelector('[data-e2e="message-owner-name"]')?.innerText || 'Penonton';
+          let user = el.querySelector('[data-e2e="message-owner-name"]')?.innerText || 'Viewer';
           let text = el.innerText.replace(user, '').trim();
           if (text) events.push({id: 'chat_' + user + '_' + text, type: 'CHAT', user: user, text: text});
         });
         document.querySelectorAll('[data-e2e="enter-message"]').forEach((el) => {
-          let user = el.innerText.replace('bergabung', '').replace('joined', '').trim();
-          if (user) events.push({id: 'join_' + user, type: 'JOIN', user: user, text: 'baru masuk live'});
+          let user = el.innerText.replace('joined', '').replace('bergabung', '').trim();
+          if (user) events.push({id: 'join_' + user, type: 'JOIN', user: user, text: 'joined the live'});
         });
         document.querySelectorAll('[data-e2e="gift-message"]').forEach((el) => {
           let raw = el.innerText.trim();
-          if (raw) events.push({id: 'gift_' + raw + '_' + Date.now().toString().slice(0, -4), type: 'GIFT', user: 'Sultan', text: raw});
+          if (raw) events.push({id: 'gift_' + raw + '_' + Date.now().toString().slice(0, -4), type: 'GIFT', user: 'Supporter', text: raw});
         });
         return JSON.stringify(events.slice(-5));
       })();
@@ -222,7 +221,7 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
           _lastInteraction = DateTime.now();
 
           final String type = (rawItem['type'] ?? 'CHAT').toString();
-          final String user = (rawItem['user'] ?? 'Penonton').toString();
+          final String user = (rawItem['user'] ?? 'Viewer').toString();
           final String text = (rawItem['text'] ?? '').toString();
 
           if (!mounted) return;
@@ -260,16 +259,16 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
     if (apiKey.isEmpty) {
       if (eventType == 'GIFT') {
         replyText =
-            'Waduh makasih banyak gift-nya kak $username! Semoga rezekinya lancar jaya dan nggak pernah kehabisan kuota!';
+            'Whoa, thank you so much for the gift, $username! You just made Acik super hyped!';
       } else if (eventType == 'JOIN') {
         replyText =
-            'Halo kak $username, selamat datang! Jangan cuma ngintip doang dong, ayo komen di bawah!';
+            'Hey $username, welcome to the live! Do not just lurk, drop a comment below!';
       } else if (eventType == 'IDLE') {
         replyText =
-            'Sepi amat nih kayak dompet tanggal tua. Coba absen dulu yang nonton dari kota mana aja!';
+            'Pretty quiet in here! Tell me where you are watching from today!';
       } else {
         replyText =
-            'Kata kak $username: $content. Wah mantap banget tuh, setuju banget Acik!';
+            '$username says: $content. That is awesome, Acik totally agrees!';
       }
     } else {
       replyText = await _askGeminiHost(apiKey, eventType, username, content);
@@ -288,23 +287,23 @@ class _LiveHostScreenState extends State<LiveHostScreen> {
     String situation = '';
     if (eventType == 'GIFT') {
       situation =
-          'Penonton bernama "$username" baru saja mengirim GIFT ($content). Berterima kasihlah dengan sangat heboh, lucu, dan lebay!';
+          'Viewer "$username" just sent a GIFT ($content). Thank them with high energy, humor, and enthusiasm!';
     } else if (eventType == 'JOIN') {
       situation =
-          'Penonton baru bernama "$username" baru bergabung ke live. Sambut dia dengan pantun kilat atau candaan ramah supaya betah.';
+          'New viewer "$username" just joined the live stream. Welcome them warmly and playfully so they stick around.';
     } else if (eventType == 'IDLE') {
       situation =
-          'Kolom komentar sedang sepi. Lontarkan pertanyaan lucu, tebak-tebakan receh, atau topik obrolan seru untuk memancing penonton berkomentar.';
+          'The chat has been quiet. Ask a fun question, playful riddle, or engaging prompt to get viewers chatting.';
     } else {
       situation =
-          'Penonton bernama "$username" berkomentar: "$content". Bacakan namanya dan balas komentarnya dengan gaya host yang lucu, santai, dan agak konyol.';
+          'Viewer "$username" commented: "$content". Mention their name and reply in a friendly, witty, upbeat live host style.';
     }
 
     final prompt = '''
-Kamu adalah ACIK, seorang host AI live streaming TikTok yang ramah, cerewet, lucu, dan agak konyol.
-Tugasmu merespons kejadian di live streaming secara singkat (maksimal 2 kalimat pendek) agar enak didengar saat dibacakan suara.
-Jangan pakai emoji atau simbol aneh karena teks ini akan langsung dibacakan oleh mesin suara.
-Situasi saat ini: $situation
+You are ACIK, a friendly, chatty, funny, and upbeat AI live stream host.
+Respond to live stream events briefly (at most 2 short sentences) so it sounds natural when read aloud.
+Do not use emojis or special symbols since this text will be spoken directly by text-to-speech.
+Current situation: $situation
 ''';
 
     try {
@@ -331,7 +330,7 @@ Situasi saat ini: $situation
         }
       }
     } catch (_) {}
-    return 'Halo kak $username, makasih sudah mampir di live!';
+    return 'Hey $username, thanks for stopping by the live stream!';
   }
 
   Future<void> _speakText(String text) async {
@@ -353,12 +352,12 @@ Situasi saat ini: $situation
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1E293B),
-        title: const Text('Pengaturan Otak AI Acik'),
+        title: const Text('Acik AI Brain Settings'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'Masukkan Gemini API Key agar Acik bisa merespons komen dengan lucu dan dinamis secara otomatis.',
+              'Enter a Gemini API Key so Acik can respond to chat dynamically and playfully.',
               style: TextStyle(fontSize: 13, color: Colors.white70),
             ),
             const SizedBox(height: 12),
@@ -377,10 +376,10 @@ Situasi saat ini: $situation
             onPressed: () {
               _saveSettings();
               Navigator.pop(ctx);
-              _showSnack('Pengaturan disimpan!');
+              _showSnack('Settings saved!');
             },
             child:
-                const Text('Simpan', style: TextStyle(color: Color(0xFFF97316))),
+                const Text('Save', style: TextStyle(color: Color(0xFFF97316))),
           ),
         ],
       ),
@@ -407,7 +406,7 @@ Situasi saat ini: $situation
         actions: [
           IconButton(
             icon: const Icon(Icons.settings),
-            tooltip: 'Atur API Key AI',
+            tooltip: 'Configure AI API Key',
             onPressed: _openApiDialog,
           ),
         ],
@@ -443,7 +442,7 @@ Situasi saat ini: $situation
                               controller: _usernameController,
                               enabled: !_isConnected,
                               decoration: InputDecoration(
-                                hintText: 'Tempel @username TikTok...',
+                                hintText: 'Paste @username TikTok...',
                                 filled: true,
                                 fillColor: const Color(0xFF0F172A),
                                 contentPadding: const EdgeInsets.symmetric(
@@ -468,7 +467,7 @@ Situasi saat ini: $situation
                                   borderRadius: BorderRadius.circular(10)),
                             ),
                             child: Text(
-                              _isConnected ? 'PUTUSKAN' : 'SAMBUNG',
+                              _isConnected ? 'DISCONNECT' : 'CONNECT',
                               style: const TextStyle(
                                   fontWeight: FontWeight.bold,
                                   color: Colors.white),
@@ -480,7 +479,7 @@ Situasi saat ini: $situation
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('Pancing obrolan otomatis saat sepi',
+                          const Text('Auto-prompt chat when quiet',
                               style:
                                   TextStyle(fontSize: 12, color: Colors.white70)),
                           SizedBox(
@@ -524,9 +523,9 @@ Situasi saat ini: $situation
                           setState(() => _isExcited = true);
                           _triggerAcikResponse(
                             eventType: 'IDLE',
-                            username: 'Penonton',
+                            username: 'Viewer',
                             content:
-                                'Acik baru saja dicolek penonton, beri reaksi konyol!',
+                                'Acik just got poked by a viewer, give a silly reaction!',
                           );
                         },
                         child: AnimatedAcikMascot(
@@ -537,10 +536,10 @@ Situasi saat ini: $situation
                       const SizedBox(height: 6),
                       Text(
                         _isExcited
-                            ? '🎉 ACIK LAGI HEBOH! 🎉'
+                            ? 'ACIK IS HYPED!'
                             : (_isSpeaking
-                                ? '🗣️ Acik Sedang Ngomong...'
-                                : '✨ Ketuk Acik untuk Colek ✨'),
+                                ? 'Acik is speaking...'
+                                : 'Tap Acik to poke'),
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
@@ -573,7 +572,7 @@ Situasi saat ini: $situation
                 const Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'AKTIVITAS LIVE (KOMEN, JOIN & GIFT)',
+                    'LIVE ACTIVITY (CHAT, JOIN & GIFT)',
                     style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
@@ -585,7 +584,7 @@ Situasi saat ini: $situation
                   child: _eventLogs.isEmpty
                       ? const Center(
                           child: Text(
-                            'Belum ada aktivitas live.\nMulai live di TikTok lalu tekan SAMBUNG.',
+                            'No live activity yet.\nStart a TikTok live and tap CONNECT.',
                             textAlign: TextAlign.center,
                             style:
                                 TextStyle(color: Colors.white38, fontSize: 13),
@@ -600,7 +599,7 @@ Situasi saat ini: $situation
                             if (log['type'] == 'JOIN') {
                               badgeColor = Colors.greenAccent;
                             }
-                            if (log['type'] == 'SISTEM') {
+                            if (log['type'] == 'SYSTEM') {
                               badgeColor = Colors.grey;
                             }
 
@@ -881,4 +880,3 @@ class _AcikCharacterPainter extends CustomPainter {
         oldDelegate.earWiggle != earWiggle;
   }
 }
-              
